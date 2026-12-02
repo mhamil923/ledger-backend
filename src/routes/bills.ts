@@ -127,16 +127,30 @@ async function loadBills(userId: string): Promise<BillWithSummary[]> {
     [billsResult.rows.map((b) => b.id)],
   );
 
-  // Latest real charge per bill (via the bill's linked budget category).
-  const charges = await query<{ bill_id: string; amount: string; posted_at: string }>(
-    `SELECT DISTINCT ON (b.id) b.id AS bill_id, (-t.amount)::text AS amount, t.posted_at::date::text AS posted_at
+  // Latest real charge per bill. A category can hold more than one bill's
+  // payments (e.g. ComEd lives in "Rent + utilities"), so only count charges
+  // that look like THIS bill: the bill's merchant in the description, or —
+  // when no merchant is set — an amount within half to double the bill.
+  const charges = await query<{ bill_id: string; amount: string; posted_at: string; description: string }>(
+    `SELECT b.id AS bill_id, (-t.amount)::text AS amount, t.posted_at::date::text AS posted_at, t.description
      FROM bills b
      JOIN transactions t ON t.category_id = b.category_id AND t.user_id = b.user_id
      WHERE b.id = ANY($1::uuid[]) AND t.amount < 0 AND NOT t.pending
+       AND t.posted_at > now() - interval '120 days'
      ORDER BY b.id, t.posted_at DESC`,
     [billsResult.rows.map((b) => b.id)],
   );
-  const chargeByBill = new Map(charges.rows.map((c) => [c.bill_id, c]));
+  const chargeByBill = new Map<string, { amount: string; posted_at: string }>();
+  for (const b of billsResult.rows) {
+    const amount = Number(b.amount);
+    const merchant = (b.merchant ?? '').trim().toLowerCase();
+    const mine = charges.rows.filter((c) => c.bill_id === b.id);
+    const byMerchant = merchant.length >= 3 ? mine.filter((c) => c.description.toLowerCase().includes(merchant)) : [];
+    const pool = byMerchant.length
+      ? byMerchant
+      : mine.filter((c) => amount <= 0 || (Number(c.amount) >= amount * 0.5 && Number(c.amount) <= amount * 2));
+    if (pool[0]) chargeByBill.set(b.id, pool[0]);
+  }
 
   const paymentsByBill = new Map<string, BillPaymentRow[]>();
   for (const p of paymentsResult.rows) {
