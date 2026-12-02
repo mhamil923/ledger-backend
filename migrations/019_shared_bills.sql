@@ -13,7 +13,7 @@ WHERE c.id = b.category_id AND lower(c.name) = 'rent + utilities' AND b.shared_s
 
 -- Her rent Zelles (≥ $400) go to Rent + utilities; smaller ones stay in Zelle & Venmo.
 INSERT INTO category_rules (user_id, stage, field, op, value, amount_min, category_id, source)
-SELECT c.user_id, 'pre', 'description', 'contains', 'zelle payment from madeline hezlett', 400, c.id, 'manual'
+SELECT c.user_id, 'post', 'description', 'contains', 'zelle payment from madeline hezlett', 400, c.id, 'manual'
 FROM categories c
 WHERE lower(c.name) = 'rent + utilities'
   AND NOT EXISTS (
